@@ -1,0 +1,42 @@
+.detail-feature {
+  margin: 12px;
+  padding: 15px;
+  border: 1px solid #eadecf;
+  border-radius: 12px;
+  background: #fffdf9;
+  color: #30251f;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+.detail-feature h2, .detail-feature h3, .detail-feature p, .detail-report h3 { margin: 0 0 7px; }
+.detail-feature h2 { font-size: 16px; }
+.detail-feature h3, .detail-report h3 { font-size: 15px; }
+.detail-form { display: flex; flex-wrap: wrap; gap: 9px; align-items: flex-end; margin: 10px 0; }
+.detail-form label { display: grid; flex: 1 1 115px; min-width: 0; gap: 4px; font-size: 12px; }
+.detail-form input, .detail-form select {
+  box-sizing: border-box; min-width: 0; width: 100%; height: 35px; padding: 6px 7px;
+  border: 1px solid #d9c8ba; border-radius: 5px; background: #fff; color: inherit; font: inherit;
+}
+.detail-button {
+  min-height: 35px; border: 0; border-radius: 5px; padding: 6px 11px; background: #a73b20;
+  color: #fff; font: inherit; cursor: pointer;
+}
+.detail-button.secondary { background: #f8e6d9; color: #84321d; }
+.detail-button:disabled { opacity: .55; cursor: default; }
+.detail-feature a, .detail-report a { color: #8b321c; text-decoration: underline; }
+.detail-report { border-top: 1px solid #eadecf; margin-top: 10px; padding: 10px 0 0; }
+.detail-evidence { margin-bottom: 8px; }
+.detail-evidence blockquote { margin: 4px 0 6px; padding: 7px 9px; background: #fff5eb; border-left: 2px solid #c28766; }
+.detail-money-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 8px 0; }
+.detail-money-grid > div { padding: 5px 8px; background: #f9eee3; border-radius: 5px; }
+.detail-money-grid dd { margin: 0; color: #8b321c; font-weight: 650; }
+.detail-list { list-style: none; padding: 0; margin: 7px 0; }
+.detail-list li { display: flex; gap: 6px 12px; flex-wrap: wrap; padding: 5px 0; border-top: 1px solid #f0e8de; }
+.detail-list li span { color: #624e43; }
+.detail-muted { color: #6b5a50; }
+.detail-note { color: #8b321c; overflow-wrap: anywhere; }
+.detail-diff { margin: 9px 0; }
+.detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 7px 0; }
+.detail-source-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.checkout-page { margin: 0; background: #f6eee5; }
+.checkout-page main { width: min(680px, 100%); margin: 24px auto; }
+.checkout-page h1 { margin: 0 0 10px; font-size: 25px; }

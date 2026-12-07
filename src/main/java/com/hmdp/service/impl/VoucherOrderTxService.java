@@ -2,7 +2,9 @@ package com.hmdp.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.Result;
+import com.hmdp.entity.Voucher;
 import com.hmdp.entity.VoucherOrder;
+import com.hmdp.mapper.VoucherMapper;
 import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.utils.RedisConstants;
@@ -20,6 +22,9 @@ public class VoucherOrderTxService extends ServiceImpl<VoucherOrderMapper, Vouch
 
         @Resource
         private ISeckillVoucherService seckillVoucherService;
+
+        @Resource
+        private VoucherMapper voucherMapper;
 
 
 
@@ -58,6 +63,11 @@ public class VoucherOrderTxService extends ServiceImpl<VoucherOrderMapper, Vouch
                 return Result.fail("该用户已经购买过该秒杀券");
             }
 
+            Voucher voucher = voucherMapper.selectById(voucherId);
+            if (voucher == null) {
+                return Result.fail("优惠券不存在");
+            }
+
             //创建订单
             //判断库存
             boolean success = seckillVoucherService.update().setSql("stock=stock-1").eq("voucher_id", voucherId).gt("stock", 0).update();
@@ -70,6 +80,7 @@ public class VoucherOrderTxService extends ServiceImpl<VoucherOrderMapper, Vouch
             voucherOrder1.setVoucherId(voucherId);
             voucherOrder1.setId(orderId);
             voucherOrder1.setUserId(userId);
+            voucherOrder1.setPayableAmountCents(voucher.getPayValue());
             boolean save = save(voucherOrder1);
             if(!save)
             {

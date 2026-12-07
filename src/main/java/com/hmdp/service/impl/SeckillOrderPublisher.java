@@ -26,8 +26,11 @@ public class SeckillOrderPublisher {
         CONFIRMED, NOT_SENT, NOT_ROUTED, UNKNOWN
     }
 
-    @Resource private RabbitTemplate rabbitTemplate;
-    @Resource private StringRedisTemplate stringRedisTemplate;
+    @Resource
+     private RabbitTemplate rabbitTemplate;
+
+    @Resource
+     private StringRedisTemplate stringRedisTemplate;
 
     private String exchange = RabbitMqConfig.ORDER_EXCHANGE;
     private String routingKey = RabbitMqConfig.ORDER_ROUTING_KEY;

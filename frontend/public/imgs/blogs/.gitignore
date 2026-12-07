@@ -1,0 +1,21 @@
+# Keep versioned sample images. Ignore new local blog uploads.
+*
+!*/
+!/.gitignore
+!/1/2/4a7b496b-2a08-4af7-aa95-df2c3bd0ef97.jpg
+!/10/7/7e97f47d-eb49-4dc9-a583-95faa7aed287.jpg
+!/11/12/8b37d208-9414-4e78-b065-9199647bb3e3.jpg
+!/11/4/fbfe0547-bd5d-454c-98c4-411e2e0dce65.jpg
+!/11/8/ca9ba6e6-068a-4a09-8b12-5719f86d270c.jpg
+!/14/3/52b290eb-8b5d-403b-8373-ba0bb856d18e.jpg
+!/15/9/cea51d9b-ac15-49f6-b9f1-9cf81e9b9c85.jpg
+!/2/6/b0756279-65da-4f2d-b62a-33f74b06454a.jpg
+!/3/14/a6b9ec21-6708-4d6d-8f77-ed31c856e5b2.jpg
+!/4/0/26a7cd7e-6320-432c-a0b4-1b7418f45ec7.jpg
+!/4/1/fa74a6d6-3026-4cb7-b0b6-35abb1e52d11.jpg
+!/4/10/2f07e3c9-ddce-482d-9ea7-c21450f8d7cd.jpg
+!/4/7/863cc302-d150-420d-a596-b16e9232a1a6.jpg
+!/6/8/5593ee62-04e1-410a-b6a7-4c1d50d2aee2.jpg
+!/7/14/4771fefb-1a87-4252-816c-9f7ec41ffa4a.jpg
+!/9/12/ac2ce2fb-0605-4f14-82cc-c962b8c86688.jpg
+!/blog1.jpg

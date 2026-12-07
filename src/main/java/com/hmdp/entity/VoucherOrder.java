@@ -42,6 +42,9 @@ public class VoucherOrder implements Serializable {
      */
     private Long voucherId;
 
+    /** 下单时的购券价格，单位为分。旧订单可能没有快照。 */
+    private Long payableAmountCents;
+
     /**
      * 支付方式 1：余额支付；2：支付宝；3：微信
      */

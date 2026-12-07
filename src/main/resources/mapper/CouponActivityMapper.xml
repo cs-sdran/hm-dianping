@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hmdp.mapper.CouponActivityMapper">
+
+    <select id="selectByOfferId" resultType="com.hmdp.entity.CouponActivity" parameterType="java.lang.Long">
+        SELECT a.*
+        FROM tb_coupon_scope s
+        JOIN tb_coupon_activity a ON a.id = s.coupon_activity_id
+        JOIN tb_group_offer g ON g.id = s.offer_id
+        LEFT JOIN tb_voucher v ON v.id = a.seckill_voucher_id
+        WHERE s.offer_id = #{offerId}
+          AND (a.seckill_voucher_id IS NULL OR (v.shop_id = g.shop_id AND v.type = 1))
+        ORDER BY a.id
+    </select>
+
+    <select id="selectPaidQuoteOptions" resultType="com.hmdp.dto.PaidVoucherQuoteOption">
+        SELECT a.id AS activity_id, COALESCE(o.payable_amount_cents, v.pay_value) AS purchase_cost_cents,
+               o.id AS pending_order_id
+        FROM tb_coupon_scope s
+        JOIN tb_group_offer g ON g.id = s.offer_id
+        JOIN tb_coupon_activity a ON a.id = s.coupon_activity_id
+        JOIN tb_voucher v ON v.id = a.seckill_voucher_id AND v.shop_id = g.shop_id AND v.type = 1
+        JOIN tb_seckill_voucher sv ON sv.voucher_id = v.id
+        LEFT JOIN tb_voucher_order o ON o.voucher_id = v.id AND o.user_id = #{userId}
+        WHERE s.offer_id = #{offerId}
+          AND v.actual_value = a.discount_cents
+          AND (
+              (o.id IS NULL AND v.status = 1 AND v.pay_value &gt; 0 AND sv.stock &gt; 0
+                  AND sv.begin_time &lt;= #{now} AND sv.end_time &gt;= #{now})
+              OR (o.status = 1 AND o.payable_amount_cents &gt; 0)
+          )
+    </select>
+
+    <select id="selectForShopVerification" resultType="com.hmdp.dto.ShopCouponActivity">
+        SELECT g.shop_id, g.id AS offer_id, a.*
+        FROM tb_group_offer g
+        JOIN tb_coupon_scope s ON s.offer_id = g.id
+        JOIN tb_coupon_activity a ON a.id = s.coupon_activity_id
+        LEFT JOIN tb_voucher v ON v.id = a.seckill_voucher_id AND v.type = 1 AND v.shop_id = g.shop_id
+        WHERE g.shop_id IN
+        <foreach collection="shopIds" item="shopId" open="(" separator="," close=")">#{shopId}</foreach>
+          AND (a.seckill_voucher_id IS NULL OR v.id IS NOT NULL)
+        ORDER BY g.shop_id, a.id, g.id
+    </select>
+
+    <update id="decreaseStockIfAvailable">
+        UPDATE tb_coupon_activity
+        SET stock = stock - 1
+        WHERE id = #{id}
+          AND seckill_voucher_id IS NULL
+          AND status = 1
+          AND starts_at &lt;= #{now}
+          AND ends_at &gt;= #{now}
+          AND stock &gt; 0
+    </update>
+</mapper>

@@ -1,241 +1,117 @@
-# hm-dianping｜黑马点评
+# 黑马点评 Agent 版
 
-> 本地优惠与探店社区（课程重学与功能扩展）
+基于传统黑马点评课程项目的二次开发。在原有商家浏览、探店笔记、登录和优惠券秒杀的基础上，加入 **AI 找店、评价问答和优惠决策**。用户可以说「两个人，人均 80 元，想吃火锅」，查看附近店铺和套餐，再追问「第一家好停车吗」「哪张券更划算」。
 
-基于黑马点评课程项目重学实现的 Java 后端练习，围绕商户发现、优惠券抢购和探店内容分发，实践 Redis 缓存、并发控制与 RabbitMQ 异步下单。
+![点评助手根据火锅需求展示候选商家、套餐、距离与预算](frontend/media/assistant-demo.png)
 
-当前版本将秒杀提交从进程内阻塞队列切换到 RabbitMQ，补充了发布确认、无路由退回、消费幂等、有限重试及死信保留。项目保留原课程包名 `com.hmdp` 和数据库表结构，便于对照学习。
+*点评助手界面，使用演示数据。*
 
-## 功能与实现
+## AI 助手能做什么
 
-| 模块 | 实现内容 |
+| 场景 | 实现 |
 | --- | --- |
-| 登录与身份 | 手机验证码登录；Redis Hash 保存 Token；双拦截器刷新有效期、校验身份；ThreadLocal 传递和清理用户信息 |
-| 商户缓存 | 通用 CacheClient；空值缓存、互斥重建、逻辑过期；商户详情缓存与更新失效 |
-| 优惠券秒杀 | Lua 原子校验并预扣库存和购买资格；Redisson 锁；MySQL 条件扣库存和用户/优惠券唯一索引 |
-| 异步下单 | RabbitMQ JSON 消息；持久化声明及消息；关联发布确认、mandatory 退回检测；不确定结果保留待核对记录 |
-| 消费恢复 | 沿用原订单号幂等落库；独立事务服务；总共最多处理 3 次；耗尽后转入死信队列 |
-| 探店与关注 | 笔记发布、详情、点赞、点赞用户列表；Set 关注关系与共同关注；ZSet 粉丝收件箱 |
-| 动态分页 | 时间戳和 offset 双游标滚动分页，覆盖同分值跨页及已删除动态的游标推进 |
-| 附近商户 | Redis GEO 距离排序与分页；按类型维护索引；商户变更时失效 |
-| 用户签到 | Bitmap 按月记录签到，统计当前月份截至当天的连续签到天数 |
-| UV 实验 | HyperLogLog 去重与百万数据量学习测试，尚未接入真实访问埋点 |
+| 自然语言找店 | 从对话提取菜品、人数和预算，结合位置与到店时间查找商家。候选卡片展示距离、公示营业时间、登记人均或套餐估算。 |
+| 基于评价回答 | 对候选商家做向量与关键词检索，引用可见的原文并提示证据不足。可追问停车、环境等细节。 |
+| 核验优惠与比较套餐 | 查询商家营业状态和券活动。按套餐价格、优惠门槛、叠加规则和券包状态计算预计应付与合计现金支出，展示试算明细。 |
+| 确认领券与重新报价 | 由用户在页面确认，Java 幂等处理领券批次并记录逐券结果。到账后复核报价，展示规则、价格或库存变化。 |
 
-## 秒杀请求如何执行
+## 架构
 
 ```mermaid
-flowchart TD
-    A[秒杀接口] --> B[校验活动时间并获取用户与优惠券锁]
-    B --> C[Lua 原子校验库存与购买资格]
-    C --> D[Redis 预扣并保存发送待核对记录]
-    D --> E[发布 RabbitMQ JSON 订单消息]
-    E --> F{发送结果}
-    F -->|ACK 且未退回| G[返回原订单号：已受理]
-    F -->|明确未发送或无路由退回| H[恢复 Redis 预扣]
-    F -->|超时、断连或 NACK| I[保留预扣及待核对记录]
-    E --> J[订单队列]
-    J --> K[消费者调用事务服务]
-    K --> L{处理结果}
-    L -->|成功| M[数据库扣库存并保存订单后确认消息]
-    L -->|失败| N[总共最多尝试 3 次]
-    N -->|重试耗尽| O[死信队列保留消息]
+flowchart LR
+    UI["Vue 点评页面"] --> Nginx
+    Nginx --> Java["Spring Boot"]
+    Java -->|转发对话| Agent["FastAPI · LangGraph"]
+    Agent -->|调用业务查询| Java
+    Agent --> DeepSeek
+    Agent --> Reviews["Milvus Lite · SQLite 全文索引"]
+    Java --> MySQL
+    Java --> Redis
+    Java --> RabbitMQ
 ```
 
-接口返回订单号表示消息已受理，数据库订单由消费者稍后创建。发送确认超时并不能证明消息没有到达，因此不会直接回补库存；消费者重投始终使用同一个订单号。
+- **Java** 负责查店、营业与优惠核验、金额计算、领券和订单。沿用 Redis Lua 预扣与 RabbitMQ 异步下单，使用数据库事务、唯一约束和状态记录保障写入一致性。
+- **Python** 负责意图提取、会话状态与工具编排。评价检索融合向量和关键词结果，引用前回查 Java 校验评价可见性和版本。
+- **前端** 负责呈现对话、商家卡片、评价依据和报价，领券提交时附带请求编号以支持幂等重试。
 
-`VoucherOrderAsyncService` 是保留的旧内存队列练习，已移除 `@Service`，不会随应用启动。当前入口使用 `SeckillOrderPublisher`。
-
-### RabbitMQ 拓扑
-
-| 资源 | 名称 / 路由键 |
+| 路径 | 内容 |
 | --- | --- |
-| 业务 Direct 交换机 | `seckill.order.exchange` |
-| 业务队列 | `seckill.order.queue` |
-| 业务绑定路由键 | `seckill.order` |
-| 死信 Direct 交换机 | `seckill.order.dlx` |
-| 死信队列 | `seckill.order.dlq` |
-| 死信绑定路由键 | `seckill.order.failed` |
-
-Bean 会声明交换机、队列和绑定；业务队列通过 **RabbitMQ policy** 连接死信交换机。启动应用声明队列后，在管理后台为应用使用的虚拟主机创建以下策略：
-
-| 配置项 | 值 |
-| --- | --- |
-| Name | `seckill-order-dlx-policy` |
-| Pattern | `^seckill\.order\.queue$` |
-| Apply to | `Queues` |
-| Priority | `10` |
-| Definition：`dead-letter-exchange` | `seckill.order.dlx`（String） |
-| Definition：`dead-letter-routing-key` | `seckill.order.failed`（String） |
-
-消费者使用 Spring `AUTO` 确认，失败总尝试次数为 3，重试间隔约为 1 秒、2 秒；耗尽后拒绝且不重新入队。**必须配置上述死信策略**，否则被拒绝消息不会进入项目死信队列。
-
-## 技术栈与本地验证环境
-
-| 组件 | 当前版本 / 说明 |
-| --- | --- |
-| Java | 本地使用 JDK 17 验证，Maven 源码目标为 Java 8 |
-| Spring Boot | `2.3.12.RELEASE` |
-| MyBatis-Plus | `3.4.3` |
-| MySQL | 本地 MySQL 8；项目沿用 Connector/J `5.1.47` |
-| Redis | 本地验证 `3.2.100`；当前功能不依赖 Redis Stream |
-| Redisson | `3.13.6` |
-| RabbitMQ | 本地 Docker `rabbitmq:4-management`；AMQP 端口 `5672`，管理端口 `15672` |
-| Spring AMQP | 由 Spring Boot 管理，为 `2.2.18.RELEASE` |
-| 测试 | JUnit 5、Mockito、独立 Redis 进程、独立 RabbitMQ 测试队列 |
+| `src/main/java/com/hmdp/` | Java 后端、Assistant 接口和优惠交易逻辑 |
+| `src/main/resources/db/` | 课程库结构、增量迁移和演示数据 |
+| `assistant-agent/` | FastAPI、LangGraph、评价同步与检索 |
+| `frontend/` | 点评页面、AI 助手及 Nginx 配置 |
 
 ## 本地启动
 
-### 1. 准备环境
+准备 JDK 17、Maven、MySQL 8、Redis、RabbitMQ、Python 3.11 或更新版本及 Nginx。下面的终端命令以 PowerShell 为例。
 
-安装 JDK、Maven、MySQL，并启动 Redis 和 RabbitMQ。源码只包含后端；完整网页、Nginx 和图片资源需要自行准备。默认应用端口为 `8081`。
+### 1. 初始化数据库
 
-```bash
-git clone https://github.com/cs-sdran/hm-dianping.git
-cd hm-dianping
-```
-
-### 2. 初始化数据库
-
-在 MySQL 客户端中，新建一个供本项目使用的空数据库，再导入课程样例数据：
+在仓库根目录启动 MySQL 客户端（使用有建表权限的本地账号），在 **空数据库** 中依次执行下列命令。基础课程库脚本含 `DROP TABLE`，已有库需按实际缺失的迁移增量升级。
 
 ```sql
-CREATE DATABASE hmdp CHARACTER SET utf8mb4;
+CREATE DATABASE IF NOT EXISTS hmdp CHARACTER SET utf8mb4;
 USE hmdp;
+SET @previous_sql_mode = @@SESSION.sql_mode;
+SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION';
 SOURCE src/main/resources/db/hmdp.sql;
-```
+SET SESSION sql_mode = @previous_sql_mode;
 
-`hmdp.sql` 含 `DROP TABLE`，只用于空库初始化。更新已有数据库时执行增量脚本，不要重新导入全量 SQL：
-
-```sql
-USE hmdp;
+SOURCE src/main/resources/db/migration/create_group_offer.sql;
+SOURCE src/main/resources/db/migration/create_group_offer_item.sql;
+SOURCE src/main/resources/db/migration/create_coupon_activity.sql;
+SOURCE src/main/resources/db/migration/create_coupon_scope.sql;
+SOURCE src/main/resources/db/migration/create_checkout_quote.sql;
+SOURCE src/main/resources/db/migration/create_user_coupon.sql;
+SOURCE src/main/resources/db/migration/create_coupon_claim.sql;
 SOURCE src/main/resources/db/migration/20261016_voucher_order_unique.sql;
 SOURCE src/main/resources/db/migration/20261020_follow_unique.sql;
+SOURCE src/main/resources/db/migration/20261128_checkout_quote_optimality.sql;
+SOURCE src/main/resources/db/migration/20261128_coupon_activity_discount_rate.sql;
+SOURCE src/main/resources/db/migration/20261128_coupon_activity_exclusive_group.sql;
+SOURCE src/main/resources/db/migration/20261203_group_offer_shop_status_index.sql;
+SOURCE src/main/resources/db/migration/20261203_paid_voucher_checkout.sql;
+SOURCE src/main/resources/db/migration/20261203_review_evidence.sql;
+SOURCE src/main/resources/db/migration/20261203_shop_business_status.sql;
+
+-- 可选，导入智能找店演示数据（商家、评价、套餐和券活动）。
+SOURCE src/main/resources/db/seed_assistant_neighborhood_demo.sql;
 ```
 
-脚本会检查重复数据并在异常时停止，不会自动删除重复订单或关注关系。新库也可执行上述增量脚本核对索引。
+### 2. 启动 Java 服务
 
-### 3. 配置连接
-
-将示例复制为本地配置文件（PowerShell）：
+启动 MySQL、Redis 和 RabbitMQ。复制配置模板，填写本地连接参数。Java 默认监听 `8081`。
 
 ```powershell
 Copy-Item src/main/resources/application.example.yaml src/main/resources/application.yaml
-$env:DB_USERNAME = '你的数据库用户名'
-$env:DB_PASSWORD = '你的数据库密码'
-$env:RABBITMQ_USERNAME = '你的RabbitMQ用户名'
-$env:RABBITMQ_PASSWORD = '你的RabbitMQ密码'
-```
-
-示例支持 `DB_URL`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_DATABASE`、`REDIS_PASSWORD`、`RABBITMQ_HOST`、`RABBITMQ_PORT`、`RABBITMQ_VHOST` 和 `SERVER_PORT` 等环境变量。Linux/macOS 可使用对应的 `cp` 和 `export` 命令。RabbitMQ 用户需具有目标虚拟主机的读写及配置权限。
-
-`application.yaml`、`.env`、日志和 `target/` 均不提交到仓库。保留示例中的发布确认、mandatory 和有限重试配置。
-
-### 4. 启动应用
-
-```bash
+$env:HMDP_ASSISTANT_INTERNAL_TOKEN = Read-Host "设置 Java 和 Python 共用的内部口令"
 mvn spring-boot:run
 ```
 
-或打包后运行：
+### 3. 启动 Python 助手
 
-```bash
-mvn -DskipTests package
-java -jar target/hm-dianping-0.0.1-SNAPSHOT.jar
-```
-
-首次启动后，按上文配置死信策略。图片上传路径目前仍位于 `SystemConstants.IMAGE_UPLOAD_DIR`，请根据本机前端/Nginx 图片目录调整。
-
-验证码当前写入应用日志，仅用于本地登录练习，未对接短信服务。登录成功后，将响应中的 Token 原样放入请求头 `authorization`，不需要添加 `Bearer` 前缀。
-
-新增秒杀券请使用 `POST /voucher/seckill`：数据库事务提交后会初始化 Redis 库存。直接插入数据库的优惠券不会自动获得 Redis 秒杀库存。
-
-## 常用接口
-
-以下路径均相对于 `http://localhost:8081`，省略了通用请求头及业务参数。
-
-| 方法 | 路径 | 用途 |
-| --- | --- | --- |
-| POST | `/user/code?phone=...` | 发送本地练习验证码 |
-| POST | `/user/login` | 手机号与验证码登录 |
-| GET | `/user/me` | 当前登录用户 |
-| GET | `/shop/{id}` | 商户详情 |
-| GET | `/shop/of/type?typeId=...&current=1&x=...&y=...` | 附近商户；x 为经度、y 为纬度 |
-| POST | `/voucher/seckill` | 创建秒杀券并在提交后初始化库存 |
-| POST | `/voucher-order/seckill/{id}` | 提交秒杀订单 |
-| POST | `/blog` | 发布探店笔记 |
-| PUT | `/blog/like/{id}` | 点赞或取消点赞 |
-| GET | `/blog/likes/{id}` | 点赞用户列表 |
-| PUT | `/follow/{id}/{isFollow}` | 关注或取消关注 |
-| GET | `/follow/common/{id}` | 共同关注 |
-| GET | `/blog/of/follow?lastId=...&offset=0` | 关注动态滚动分页，首次 lastId 可传当前毫秒时间戳 |
-| POST | `/user/sign` | 当天签到 |
-| GET | `/user/sign/count` | 当前月连续签到天数 |
-
-## 如何运行测试
-
-### 普通回归
-
-```bash
-mvn test
-```
-
-涉及 Redis 的测试会启动临时 Redis 进程，不使用开发 Redis 数据。需提供本机 `redis-server` 可执行文件；默认支持 PATH，Windows 开发环境还兼容原练习安装路径。可显式指定：
+新开一个 PowerShell 终端，从仓库根目录执行。输入与 Java 终端相同的内部口令。
 
 ```powershell
-mvn '-Dhmdp.test.redis.executable=C:/path/to/redis-server.exe' test
+cd assistant-agent
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:HMDP_ASSISTANT_INTERNAL_TOKEN = Read-Host "输入与 Java 相同的内部口令"
+$env:DEEPSEEK_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host "输入 DeepSeek API Key" -AsSecureString)).Password
+.\.venv\Scripts\python.exe -m uvicorn chat_api:app --host 127.0.0.1 --port 8091 --workers 1
 ```
 
-普通回归会跳过真实 RabbitMQ 联调及手动练习发送测试，不会向业务订单队列发送固定练习数据。
+体验评价问答前，在另一个终端的 `assistant-agent/` 中设置 `HMDP_TOKEN` 为本地点评登录后的 Token，再执行 `.\.venv\Scripts\python.exe review_index.py sync` 构建索引。首次运行需要下载 Embedding 模型，可用 `--watch 30` 持续同步评价。
 
-### RabbitMQ 隔离联调
+### 4. 启动前端
 
-在本地配置文件正确、RabbitMQ 可连接时执行：
+按 [前端配置说明](frontend/README.md) 放置静态文件和配置 Nginx。打开首页，登录后点击底部的「AI 助手」。本地开发环境的验证码可在 **Java 终端**查看。
 
-```powershell
-mvn '-Dhmdp.rabbitmq.retry-integration-test=true' test
-```
+## 演示对话
 
-联调使用随机命名的独立队列和交换机，结束后清理，不读取业务队列；资格服务、锁、ID 生成及数据库事务使用模拟对象。覆盖消息入队后异步处理、无路由退回后恢复预扣、有限重试及死信转移。
+1. 「两个人，人均 80，想吃火锅」—— 查看匹配店铺、营业时间和套餐。
+2. 「第一家好停车吗」—— 查看该店评价依据。资料不足时页面会提示。
+3. 「第一家有券吗」—— 核验在售优惠，选择套餐并试算。
+4. 在页面确认领取免费券，再查看券包状态和重新报价。
 
-2026-10-29 的全量测试结果：**159 项中 158 项通过，1 项手动发送练习按设计跳过，失败和错误均为 0**。这是本地功能回归结果，不是吞吐量或线上性能指标。
-
-`RabbitMqSendTest` 是会向业务队列发送固定订单的旧手动练习，不用于普通回归。`scripts/` 保留了此前各学习阶段的 HTTP 验收脚本，其中内存队列版秒杀脚本尚未迁移为 RabbitMQ 版，不能直接作为当前版秒杀验收依据。
-
-## 目录
-
-```text
-src/main/java/com/hmdp/
-  config/       Spring、Redis、RabbitMQ 与时钟配置
-  controller/   HTTP 接口
-  consumer/     RabbitMQ 订单消费者
-  service/impl/ 业务服务、资格服务、发布服务与事务落库
-  interceptor/  身份刷新与登录校验
-  utils/        缓存、ID、Redis Key 等工具
-src/main/resources/
-  application.example.yaml  无凭据的配置示例
-  db/                       初始化数据与增量 SQL
-  mapper/                   MyBatis XML
-  *.lua                     资格预扣、回补与解锁脚本
-src/test/java/              单元测试与隔离中间件联调
-docs/                       各阶段说明和测试记录
-scripts/                    历史 HTTP 验收脚本
-```
-
-## 当前边界与后续工作
-
-- RabbitMQ 已接入实际秒杀入口；真实 HTTP、Redis 预扣和 MySQL 落库的 RabbitMQ 版完整验收尚未完成。
-- `seckill:publish:pending` 保存投递结果不确定的订单；目前需要人工核对，尚无自动对账或补发任务。
-- Redis 资格预扣与发送记录写入不是一个原子操作，尚未实现跨 Redis、RabbitMQ、MySQL 的最终一致性恢复闭环。
-- 死信队列暂不自动消费；订单状态查询、失败通知与前端轮询仍待补充。
-- 签到连续天数限当前月份；HyperLogLog 只作为学习实验。
-
-## 学习记录与验证证据
-
-- [RabbitMQ 秒杀入口接入说明](docs/RabbitMQ秒杀入口接入说明-2026-10-29.md)
-- [RabbitMQ 重试与死信联调报告](docs/RabbitMQ重试与死信联调报告-2026-10-29.md)
-- [RabbitMQ 接入后的回归结果](docs/rabbitmq-entry-regression-2026-10-29.json)
-- [此前实战篇收尾验收记录](docs/实战篇收尾验收报告-2026-10-24.md)
-- [附近商户 GEO 功能说明](docs/附近商户GEO功能说明-2026-10-22.md)
-- [HyperLogLog UV 学习说明](docs/UV统计学习说明-2026-10-24.md)
-
-历史报告反映对应学习阶段的代码状态，以本 README 和最新 RabbitMQ 接入说明为当前行为基准。
+项目基于黑马点评课程，用于后端与 Agent 工程实践。演示数据中的评论、优惠和价格仅用于演示。
