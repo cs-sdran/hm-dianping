@@ -6,6 +6,14 @@
 
 *点评助手界面，使用演示数据。*
 
+## 首页预览
+
+首页支持按商家名搜索、按分类浏览和查看探店笔记。手机端采用双列商家卡片，底部正中可以进入 AI 助手。
+
+| 桌面端 | 手机端 |
+| --- | --- |
+| <img src="frontend/media/home-desktop.png" alt="黑马点评桌面首页，包含搜索、分类及商家推荐" width="720"> | <img src="frontend/media/home-mobile.png" alt="黑马点评手机首页，底部正中为 AI 助手入口" width="240"> |
+
 ## AI 助手能做什么
 
 | 场景 | 实现 |
