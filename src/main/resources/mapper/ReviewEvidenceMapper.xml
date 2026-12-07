@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hmdp.mapper.ReviewEvidenceMapper">
+
+    <select id="findPage" resultType="com.hmdp.dto.ReviewEvidence">
+        SELECT source_type, source_id, shop_id, revision
+        <if test="includeText">, blog_id, title, review_text AS text, created_at, verified_redeemed</if>
+        FROM v_assistant_review_evidence
+        <where>
+            <if test="shopId != null">shop_id = #{shopId}</if>
+            <if test="afterType != null">
+                AND (source_type &gt; #{afterType} OR (source_type = #{afterType} AND source_id &gt; #{afterId}))
+            </if>
+        </where>
+        ORDER BY source_type, source_id
+        LIMIT #{limit}
+    </select>
+
+    <select id="verifyReferences" resultType="com.hmdp.dto.ReviewEvidence">
+        SELECT source_type, source_id, blog_id, shop_id, title, review_text AS text, created_at,
+               verified_redeemed, revision
+        FROM v_assistant_review_evidence
+        WHERE (shop_id, source_type, source_id) IN
+        <foreach collection="references" item="ref" open="(" separator="," close=")">
+            (#{ref.shopId}, #{ref.sourceType}, #{ref.sourceId})
+        </foreach>
+        ORDER BY source_type, source_id
+    </select>
+</mapper>

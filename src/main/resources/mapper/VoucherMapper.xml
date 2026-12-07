@@ -10,4 +10,13 @@
         LEFT JOIN  tb_seckill_voucher sv ON v.id = sv.voucher_id
         WHERE v.shop_id = #{shopId} AND v.status = 1
     </select>
+
+    <select id="selectForShopVerification" resultType="com.hmdp.entity.Voucher">
+        SELECT v.id, v.shop_id, v.title, v.type, v.status, sv.stock, sv.begin_time, sv.end_time
+        FROM tb_voucher v
+        LEFT JOIN tb_seckill_voucher sv ON v.id = sv.voucher_id AND v.type = 1
+        WHERE v.shop_id IN
+        <foreach collection="shopIds" item="shopId" open="(" separator="," close=")">#{shopId}</foreach>
+        ORDER BY v.shop_id, v.id
+    </select>
 </mapper>

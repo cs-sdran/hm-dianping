@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 助手 · 黑马点评</title>
+  <link rel="stylesheet" href="/css/assistant-detail.css">
+  <link rel="stylesheet" href="/css/assistant.css?v=2">
+</head>
+<body>
+<div id="assistant" v-cloak>
+  <header class="top-bar">
+    <nav class="navigation" aria-label="助手导航">
+      <a class="back-link" href="/index.html">← <span>首页</span></a>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">✦</span><h1>点评 AI 助手</h1></div>
+      <button class="settings-toggle" type="button" @click="showFilters = !showFilters"
+              :aria-expanded="String(showFilters)" aria-controls="search-filters">找店设置</button>
+    </nav>
+  </header>
+  <main class="workspace">
+    <section class="conversation" aria-label="与点评 AI 助手对话">
+      <div class="timeline" ref="messages" role="log" aria-live="polite" aria-relevant="additions">
+        <div class="welcome" v-if="!turns.length">
+          <span class="welcome-mark" aria-hidden="true">✦</span>
+          <h2>今天想去哪儿？</h2>
+          <p>找附近的店、看看有什么优惠，或者随便聊聊。</p>
+          <p class="welcome-location">{{ locationLabel }}<span v-if="filters.radius"> · {{ filters.radius }} 公里内</span></p>
+          <div class="quick-actions">
+            <button type="button" @click="ask('附近有什么好吃的店')" :disabled="!ready || !types.length || loading">附近有什么好吃的店</button>
+            <button type="button" @click="ask('你好')" :disabled="!ready || loading">你好</button>
+          </div>
+        </div>
+        <article v-for="(turn, i) in turns" :key="i" :class="['message', turn.role]">
+          <div v-if="turn.role === 'assistant'" class="speaker"><span class="brand-mark" aria-hidden="true">✦</span> 点评助手</div>
+          <p v-if="turn.text" class="message-text">{{ turn.text }}</p>
+          <template v-if="turn.shops && turn.shops.length">
+            <p class="search-caption">{{ turn.conditionText }}</p>
+            <ol class="shop-results">
+              <li v-for="(shop, position) in turn.shops" :key="shop.id" class="shop-card">
+                <div class="shop-card-body">
+                  <img v-if="shopImage(shop.images)" class="shop-photo" :src="shopImage(shop.images)"
+                       alt="" loading="lazy" @error="$event.target.hidden = true">
+                  <div class="shop-copy">
+                    <a class="shop-title" :href="shopHref(shop.id)">
+                      <span class="shop-number">{{ position + 1 }}</span>
+                      <h3>{{ shop.name || '商家 ' + shop.id }}</h3><span class="shop-arrow" aria-hidden="true">›</span>
+                    </a>
+                    <p class="shop-metrics">
+                      <span v-if="shop.score > 0">★ {{ (shop.score / 10).toFixed(1) }}</span>
+                      <span v-if="distance(shop.distance)">{{ distance(shop.distance) }}</span>
+                      <span>{{ matchPrice(shop) }}</span>
+                    </p>
+                    <p v-if="shop.offerEstimate"><strong>套餐</strong> {{ shop.offerEstimate.offerTitle }} · {{ money(shop.offerEstimate.unitPriceCents) }} / 份</p>
+                    <p v-if="shop.address || shop.area"><strong>到店</strong> {{ shop.address || shop.area }}</p>
+                    <p v-if="shop.openHours"><strong>营业</strong> {{ shop.openHours }}</p>
+                    <p v-if="typeof shop.withinBudget === 'boolean'" :class="['budget', { over: !shop.withinBudget }]">
+                      {{ shop.withinBudget ? '在本次预算内' : '超出本次预算' }}
+                    </p>
+                  </div>
+                </div>
+                <div v-if="turn.shops === shops" class="shop-actions">
+                  <button type="button" @click="ask('第' + (position + 1) + '家有券吗？')" :disabled="!ready || loading">查店铺优惠</button>
+                  <button type="button" @click="ask('第' + (position + 1) + '家好停车吗？')" :disabled="!ready || loading">看停车评价</button>
+                </div>
+              </li>
+            </ol>
+          </template>
+          <div v-if="turn.shop" class="message-detail">
+            <p>{{ openingText(turn.shop.openingStatus) }} · {{ openingSource(turn.shop.openingSource) }}</p>
+            <p v-if="turn.shop.checkedAt" class="search-caption">核验于 {{ beijingLabel(turn.shop.checkedAt) }}</p>
+            <ul v-if="turn.shop.coupons && turn.shop.coupons.length" class="coupon-list">
+              <li v-for="coupon in turn.shop.coupons" :key="coupon.couponActivityId ? 'a' + coupon.couponActivityId : 'v' + coupon.voucherId">
+                <div>{{ coupon.title }}<small v-if="couponOffers(turn.shop, coupon)">适用 {{ couponOffers(turn.shop, coupon) }}</small></div>
+                <strong>{{ couponText(coupon.status) }}</strong>
+              </li>
+            </ul>
+            <p v-else>暂无券信息。</p>
+            <a v-if="turn.shop.openingStatus !== 'NOT_FOUND'" class="detail-link" :href="shopHref(turn.shop.shopId)">进入店铺查看套餐 →</a>
+          </div>
+          <review-report-list v-if="turn.reviews && turn.reviews.length" :reports="turn.reviews"
+                              :shop-names="turn.shopNames"></review-report-list>
+        </article>
+        <p v-if="loading" class="query-state" role="status">正在处理…</p>
+        <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+      </div>
+      <form class="composer" @submit.prevent="sendMessage">
+        <label class="sr-only" for="assistant-message">给点评助手发消息</label>
+        <input id="assistant-message" type="text" v-model="message" maxlength="2000"
+               placeholder="问附近去哪儿吃，或者随便聊聊" autocomplete="off">
+        <button class="primary" type="submit" :disabled="!ready || loading || !message.trim()">发送</button>
+      </form>
+    </section>
+    <aside v-show="showFilters" id="search-filters" class="panel filters" aria-labelledby="filters-title">
+        <form @submit.prevent="startSearch">
+          <h2 id="filters-title">找店条件</h2>
+          <label class="field">商家类别
+            <select v-model="filters.typeId" required>
+              <option disabled value="">请选择</option>
+              <option v-for="type in types" :key="type.id" :value="type.id">{{ type.name }}</option>
+            </select>
+          </label>
+          <label v-if="Number(filters.typeId) === 1" class="field">想吃什么（可选）
+            <input v-model.trim="filters.foodKeyword" type="text" maxlength="32" placeholder="如火锅、寿司">
+          </label>
+          <label class="field">到店时间（北京时间）
+            <input type="datetime-local" v-model="filters.arrival" required>
+          </label>
+          <div class="field-row">
+            <label class="field">人数
+              <input v-model.number="filters.people" type="number" min="1" step="1" required>
+            </label>
+            <label class="field">人均预算（元）
+              <input v-model.number="filters.budget" type="number" min="0" step="0.01" required>
+            </label>
+          </div>
+          <label class="field">搜索半径（公里）
+            <input v-model.number="filters.radius" type="number" min="0.001" step="0.001" required>
+          </label>
+          <details class="location-fields">
+            <summary>{{ locationLabel }} · 位置设置</summary>
+            <div class="field-row">
+              <label class="field">经度
+                <input v-model.number="filters.x" @input="locationLabel = '手动坐标'" type="number" min="-180" max="180" step="any" required>
+              </label>
+              <label class="field">纬度
+                <input v-model.number="filters.y" @input="locationLabel = '手动坐标'" type="number" min="-90" max="90" step="any" required>
+              </label>
+            </div>
+            <button class="secondary" type="button" @click="locate">使用当前位置</button>
+          </details>
+          <button class="primary search-button" type="submit" :disabled="!ready || loading">找附近的店</button>
+        </form>
+    </aside>
+  </main>
+</div>
+<script src="/js/vue.js"></script>
+<script src="/js/axios.min.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/assistant-detail.js?v=2"></script>
+<script src="/js/assistant.js?v=5"></script>
+</body>
+</html>

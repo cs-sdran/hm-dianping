@@ -14,12 +14,18 @@ import com.hmdp.service.IUserService;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.RegexUtils;
 import com.hmdp.utils.SystemConstants;
+import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.connection.BitFieldSubCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -37,6 +43,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
     @Resource
     private  StringRedisTemplate stringRedisTemplate;
+
+    @Resource
+    private Clock businessClock;
     @Override
     public Result sendCode(String phone) {
         //判断手机号是否正确
@@ -79,7 +88,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
         //4.验证码校验正确后根据手机号获得用户
         User user = new User();
-        user=lambdaQuery().eq(User::getPhone,phone).one();
+        user=query().eq("phone",phone).one();
         if(user==null)//创建用户
         {
            user=createnewuser(phone);
@@ -109,6 +118,28 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         return Result.ok();
     }
 
+    @Override
+    public Result sign() {
+        //获取当前登录用户
+        UserDTO user = UserHolder.getUser();
+        if(user==null)
+            return Result.fail("请先登录");
+        Long userId = user.getId();
+        //获取当日日期
+        LocalDate now = LocalDate.now(businessClock);
+        String format = now.format(DateTimeFormatter.ofPattern(":yyyyMM:"));
+
+        String key=RedisConstants.USER_SIGN_KEY+userId.toString()+format;
+        //获取今日是本月第几天
+        int dayOfMonth = now.getDayOfMonth();
+        //在bitmap中的位置需要-1
+        stringRedisTemplate.opsForValue().setBit(key,dayOfMonth-1,true);
+
+        return Result.ok();
+    }
+
+
+
     private User createnewuser(String phone)
     {
         User user = new User();
@@ -119,5 +150,48 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         save(user);
 
         return user;
+    }
+
+    @Override
+    public Result signCount() {  //签到天数记录
+        //使用bitfield读取连续几位
+        //首先获取今日日期
+        //获取当前登录用户
+        UserDTO user = UserHolder.getUser();
+        if(user==null)
+            return Result.fail("请先登录");
+        Long userId = user.getId();
+        //获取当日日期
+        LocalDate now = LocalDate.now(businessClock);
+        String format = now.format(DateTimeFormatter.ofPattern(":yyyyMM:"));
+
+        String key=RedisConstants.USER_SIGN_KEY+userId.toString()+format;
+        int count = 0 ;
+        int dayOfMonth = now.getDayOfMonth();
+        List<Long> result = stringRedisTemplate.opsForValue().bitField(key,
+                BitFieldSubCommands.create().get(BitFieldSubCommands.BitFieldType.unsigned(dayOfMonth)).valueAt(0));
+
+        if(result==null||result.isEmpty())
+        {
+            return Result.ok(0);
+        }
+        //获取值
+        Long num = result.get(0);
+        if(num==null||num==0)
+            return Result.ok(0);
+
+        while(true)
+        {
+            //获取数字的最后一位
+            if((1&num)==1)
+            {
+                count++;
+                num>>>=1;
+            }
+            else {
+                break;
+            }
+        }
+        return Result.ok(count);
     }
 }

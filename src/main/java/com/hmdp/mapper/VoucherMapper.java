@@ -17,4 +17,6 @@ import java.util.List;
 public interface VoucherMapper extends BaseMapper<Voucher> {
 
     List<Voucher> queryVoucherOfShop(@Param("shopId") Long shopId);
+
+    List<Voucher> selectForShopVerification(@Param("shopIds") List<Long> shopIds);
 }
